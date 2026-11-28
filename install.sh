@@ -6,7 +6,7 @@
 set -e
 
 # 配置
-VERSION="v0.10.9"
+VERSION="v0.10.10"
 GITHUB_REPO="moeacgx/miaomiaowu"
 BINARY_NAME=""  # 将根据架构自动设置
 INSTALL_DIR="/usr/local/bin"
