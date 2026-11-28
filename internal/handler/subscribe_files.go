@@ -1782,6 +1782,16 @@ func (h *subscribeFilesHandler) regenerateFromTemplate(ctx context.Context, user
 		logger.Info("[模板生成] 孤儿裁剪跳过", "error", perr.Error())
 	}
 
+	// 5.6 空代理组补丁:写出前补上 proxies: [REJECT]
+	if patched, patchedGroups, perr := patchEmptyProxyGroups([]byte(result)); perr == nil {
+		result = string(patched)
+		if len(patchedGroups) > 0 {
+			logger.Info("[模板生成] 空代理组补丁完成", "count", len(patchedGroups), "groups", patchedGroups)
+		}
+	} else {
+		logger.Info("[模板生成] 空代理组补���跳过", "error", perr.Error())
+	}
+
 	// 6. 写入订阅文件
 	subscribePath := filepath.Join("subscribes", subscribeFile.Filename)
 	if err := os.WriteFile(subscribePath, []byte(result), 0644); err != nil {
