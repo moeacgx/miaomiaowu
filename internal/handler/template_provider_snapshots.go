@@ -120,13 +120,15 @@ func applyProxyProviderSnapshots(content string, nodes []storage.Node, subs map[
 	}
 
 	byName := make(map[string]proxyProviderSnapshot, len(snapshots))
+	mmwResolved := make(map[string][]string)
 	for _, snapshot := range snapshots {
 		byName[snapshot.Name] = snapshot
 		if snapshot.ProcessMode == "mmw" {
-			if providers == nil {
-				continue
+			resolved := resolveMMWSnapshotNodes(snapshot, nodes, subs)
+			mmwResolved[snapshot.Name] = resolved
+			if providers != nil {
+				providers[snapshot.Name] = resolved
 			}
-			providers[snapshot.Name] = resolveMMWSnapshotNodes(snapshot, nodes, subs)
 		}
 	}
 
@@ -137,7 +139,7 @@ func applyProxyProviderSnapshots(content string, nodes []storage.Node, subs map[
 			if group.Kind != yaml.MappingNode {
 				continue
 			}
-			detachSnapshotUses(group, byName, plan)
+			detachSnapshotUses(group, byName, plan, mmwResolved)
 		}
 	}
 	encoded, err := marshalYAMLNode(&root)
@@ -212,7 +214,7 @@ func nodeTagged(node storage.Node, name string) bool {
 	return false
 }
 
-func detachSnapshotUses(group *yaml.Node, snapshots map[string]proxyProviderSnapshot, plan *templateProviderPlan) {
+func detachSnapshotUses(group *yaml.Node, snapshots map[string]proxyProviderSnapshot, plan *templateProviderPlan, mmwResolved map[string][]string) {
 	use := mappingList(group, "use")
 	if len(use) == 0 {
 		return
@@ -223,6 +225,7 @@ func detachSnapshotUses(group *yaml.Node, snapshots map[string]proxyProviderSnap
 
 	var keptUse []string
 	var clientUses []string
+	var mmwProxiesToAdd []string
 	proxyDrop := map[string]bool{}
 	for _, name := range use {
 		snapshot, ok := snapshots[name]
@@ -231,6 +234,17 @@ func detachSnapshotUses(group *yaml.Node, snapshots map[string]proxyProviderSnap
 			continue
 		}
 		proxyDrop[name] = true
+		if snapshot.ProcessMode == "mmw" {
+			// mmw 模式：从 use 移除，展开到 proxies
+			if resolved, hasResolved := mmwResolved[name]; hasResolved {
+				mmwProxiesToAdd = append(mmwProxiesToAdd, resolved...)
+			} else {
+				// 防御：如果解析映射缺失，仍然保留在 use（向后兼容）
+				keptUse = append(keptUse, name)
+				logger.Info("[模板V3] mmw 快照未解析，保留在 use", "group", groupName, "snapshot", name)
+			}
+			continue
+		}
 		if snapshot.ProcessMode == "client" && !includeAll {
 			clientUses = append(clientUses, name)
 			continue
@@ -245,6 +259,8 @@ func detachSnapshotUses(group *yaml.Node, snapshots map[string]proxyProviderSnap
 		}
 		keptProxies = append(keptProxies, name)
 	}
+	// mmw 解析的节点写入 proxies
+	keptProxies = append(keptProxies, mmwProxiesToAdd...)
 	if len(clientUses) > 0 && !groupHasMembers(group, keptUse, keptProxies) {
 		keptProxies = append(keptProxies, clientProviderUsePlaceholder)
 	}
