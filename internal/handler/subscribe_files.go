@@ -1792,6 +1792,9 @@ func (h *subscribeFilesHandler) regenerateFromTemplate(ctx context.Context, user
 		logger.Info("[模板生成] 空代理组补���跳过", "error", perr.Error())
 	}
 
+	// 5.7 最后一道清理:组里引用了不在下发名单里的节点会被客户端拒绝,写出前删掉
+	result = finalizeClientClashConfig("[模板生成]", result)
+
 	// 6. 写入订阅文件
 	subscribePath := filepath.Join("subscribes", subscribeFile.Filename)
 	if err := os.WriteFile(subscribePath, []byte(result), 0644); err != nil {
