@@ -264,6 +264,9 @@ MIT License
 <details>
 <summary>更新日志</summary>
 
+### v0.10.11 (2026-11-29)
+- 发给客户端的 Clash 配置会删掉代理组里没有下发的节点引用，删空的组改成 REJECT
+
 ### v0.10.10 (2026-11-29)
 - 发给客户端的 Clash 配置里，两项都空的代理组会改成 proxies: [REJECT]
 
