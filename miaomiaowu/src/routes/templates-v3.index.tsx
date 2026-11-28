@@ -504,13 +504,63 @@ function TemplatesV3Page() {
   }
 
   // Handle save
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!editingTemplateName) return
     let content = templateContent
     if (editorTab === 'visual') {
       content = applyVisualToContent(templateContent)
     }
-    updateMutation.mutate({ name: editingTemplateName, content })
+
+    // 1. First, validate the template
+    try {
+      const validationResponse = await api.post('/api/admin/template-v3/validate', {
+        template_content: content,
+        template_name: editingTemplateName,
+      })
+      const validation = validationResponse.data
+
+      // 2. Always save the template content (even if validation fails)
+      await api.put(`/api/admin/rule-templates/${encodeURIComponent(editingTemplateName)}`, { content })
+      queryClient.invalidateQueries({ queryKey: ['rule-templates'] })
+      queryClient.invalidateQueries({ queryKey: ['rule-template', editingTemplateName] })
+      if (editingTemplateName) {
+        localStorage.removeItem(TEMPLATE_DRAFT_KEY_PREFIX + editingTemplateName)
+      }
+      setIsDirty(false)
+
+      // 3. Show validation results
+      if (validation.valid) {
+        // No issues found
+        toast.success(validation.message || '模板保存成功')
+        // Close editor after successful save with no issues
+        setIsEditorOpen(false)
+        setEditingTemplateName(null)
+        setTemplateContent('')
+        setProxyGroups([])
+      } else {
+        // Issues found - show them but keep editor open
+        const issueList = validation.issues.map((issue: any) =>
+          `代理组「${issue.group_name}」: ${issue.reason}`
+        ).join('\n')
+
+        toast.error(
+          <div className="space-y-1">
+            <div className="font-semibold">{validation.message}</div>
+            <div className="text-xs whitespace-pre-wrap">{issueList}</div>
+          </div>,
+          { duration: 10000 }
+        )
+        // Keep editor open so user can fix issues
+      }
+    } catch (error: any) {
+      // Validation API failed - still try to save
+      if (error.response?.status === 404 || error.response?.status === 405) {
+        // Validation endpoint not available, save directly (old behavior)
+        updateMutation.mutate({ name: editingTemplateName, content })
+      } else {
+        toast.error(error.response?.data?.error || '保存失败')
+      }
+    }
   }
 
   // Handle close editor

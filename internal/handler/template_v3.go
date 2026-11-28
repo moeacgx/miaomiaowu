@@ -73,6 +73,12 @@ func (h *TemplateV3Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.handleGetRegionFilters(w, r)
+	case path == "/validate" || path == "/validate/":
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h.handleValidateTemplate(w, r)
 	default:
 		http.Error(w, "Not found", http.StatusNotFound)
 	}
