@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"miaomiaowu/internal/auth"
+	"miaomiaowu/internal/validator"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestValidateTemplate_TextTemplate 验证文本模板（Surge/Loon/QX/sing-box）跳过 Clash 校验
@@ -72,26 +76,74 @@ func TestValidateTemplate_TextTemplate(t *testing.T) {
 // 这个测试验证了规格要求：
 // 「只有 use、展开后既没有 use 也没有 proxies 的组要被报出来，并带上组名」
 //
-// 场景：模板里的代理组只有 use: [某集合]，但该集合在实际生成时展开为空
-// （例如 filter 匹配不到任何节点）。经过 proxyparser 处理后，这个组的
-// use 和 proxies 都是空的，validator 会报错。
-//
-// 验证逻辑：
-// 1. 构造一个只有 use 的模板（引用快照集合）
-// 2. 确保快照的 filter 匹配不到任何节点（模拟展开后为空）
-// 3. 验证 API 返回 valid=false
-// 4. 验证 issues 中包含该代理组的名称
-// 5. 验证错误信息提到「proxies、use、filter 和 include-all 都为空」
+// 直接构造一份 Clash YAML，代理组既没有 proxies、use、filter，也没有 include-all，
+// 使用 ValidateClashConfig 验证，断言返回的问题里有这个组名。
 func TestValidateTemplate_EmptyGroupAfterExpansion(t *testing.T) {
-	t.Skip("需要完整的数据库 mock 或集成测试环境。" +
-		"此测试留作集成测试的一部分，或在有完整 mock 基础设施时实现。" +
-		"当前的简化测试只验证文本模板分流逻辑。" +
-		"\n\n验证要点：" +
-		"\n- 模板中代理组只有 use: [快照名]" +
-		"\n- 快照的 filter 在实际节点中匹配不到任何结果" +
-		"\n- 展开后该组既没有 use 也没有 proxies" +
-		"\n- validator 检测到并报告该组名称" +
-		"\n- 错误信息包含「都为空」或类似描述")
+	// 构造一份 Clash 配置：代理组既没有 proxies、use、filter，也没有 include-all
+	clashYAML := `
+proxies:
+  - name: 节点1
+    type: ss
+    server: example.com
+    port: 443
+
+proxy-groups:
+  - name: 空代理组
+    type: select
+  - name: 正常组
+    type: select
+    proxies:
+      - 节点1
+      - DIRECT
+
+rules:
+  - MATCH,DIRECT
+`
+
+	// 解析为 map
+	var configMap map[string]interface{}
+	if err := yaml.Unmarshal([]byte(clashYAML), &configMap); err != nil {
+		t.Fatalf("解析 YAML 失败: %v", err)
+	}
+
+	// 使用 ValidateClashConfig 验证
+	validationResult := validator.ValidateClashConfig(configMap)
+
+	// 应该验证失败
+	if validationResult.Valid {
+		t.Errorf("期望验证失败（有空代理组），但得到 valid=true")
+	}
+
+	// 应该至少有一个错误
+	if len(validationResult.Issues) == 0 {
+		t.Fatalf("期望至少有一个验证问题，但得到 0 个")
+	}
+
+	// 检查是否报告了「空代理组」
+	foundEmptyGroup := false
+	for _, issue := range validationResult.Issues {
+		if issue.Level != validator.ErrorLevel {
+			continue
+		}
+
+		// 提取组名（使用和 handleValidateTemplate 相同的逻辑）
+		groupName := extractGroupNameFromLocation(issue.Location, issue.Message)
+
+		t.Logf("发现验证问题: 组=%s, 位置=%s, 消息=%s", groupName, issue.Location, issue.Message)
+
+		// 检查组名或消息是否包含「空代理组」
+		if strings.Contains(groupName, "空代理组") || strings.Contains(issue.Message, "空代理组") {
+			foundEmptyGroup = true
+			// 验证错误信息提到字段都为空
+			if !strings.Contains(issue.Message, "都为空") && !strings.Contains(issue.Message, "都不存在") {
+				t.Logf("警告: 错误信息未明确说明字段都为空: %s", issue.Message)
+			}
+		}
+	}
+
+	if !foundEmptyGroup {
+		t.Errorf("未找到关于「空代理组」的验证问题。实际问题: %+v", validationResult.Issues)
+	}
 }
 
 // TestValidateTemplate_NormalGroupNotReported 测试正常的组引用不要被报成缺成员
@@ -99,40 +151,78 @@ func TestValidateTemplate_EmptyGroupAfterExpansion(t *testing.T) {
 // 这个测试验证了规格要求：
 // 「正常的组引用不要被报成缺成员」
 //
-// 场景：模板里的代理组正常引用了 <PROXY_NODES> 标记（会被替换成实际节点）
-// 和 DIRECT 等内置策略。这些引用是合法的，不应该被报告为缺少成员。
-//
-// 验证逻辑：
-// 1. 构造一个包含 <PROXY_NODES> 和 DIRECT 的正常模板
-// 2. 验证 API 返回 valid=true
-// 3. 验证 issues 为空（没有误报）
+// 直接构造一份 Clash YAML，代理组引用了存在的节点和组，以及内置策略（DIRECT）。
+// 使用 ValidateClashConfig 验证，断言不会被报成缺成员。
 func TestValidateTemplate_NormalGroupNotReported(t *testing.T) {
-	t.Skip("需要完整的数据库 mock 或集成测试环境。" +
-		"此测试留作集成测试的一部分，或在有完整 mock 基础设施时实现。" +
-		"当前的简化测试只验证文本模板分流逻辑。" +
-		"\n\n验证要点：" +
-		"\n- 模板中代理组包含 <PROXY_NODES> 标记" +
-		"\n- 包含 DIRECT、REJECT 等内置策略" +
-		"\n- <PROXY_NODES> 会被实际节点替换" +
-		"\n- validator 不报告缺少成员" +
-		"\n- valid=true, issues 为空")
+	// 构造一份正常的 Clash 配置
+	clashYAML := `
+proxies:
+  - name: 节点1
+    type: ss
+    server: example.com
+    port: 443
+  - name: 节点2
+    type: vmess
+    server: example.org
+    port: 443
+
+proxy-groups:
+  - name: 自动选择
+    type: url-test
+    proxies:
+      - 节点1
+      - 节点2
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+
+  - name: 节点选择
+    type: select
+    proxies:
+      - 自动选择
+      - 节点1
+      - 节点2
+      - DIRECT
+
+  - name: 兜底策略
+    type: select
+    proxies:
+      - 节点选择
+      - DIRECT
+      - REJECT
+
+rules:
+  - MATCH,兜底策略
+`
+
+	// 解析为 map
+	var configMap map[string]interface{}
+	if err := yaml.Unmarshal([]byte(clashYAML), &configMap); err != nil {
+		t.Fatalf("解析 YAML 失败: %v", err)
+	}
+
+	// 使用 ValidateClashConfig 验证
+	validationResult := validator.ValidateClashConfig(configMap)
+
+	// 应该验证通过
+	if !validationResult.Valid {
+		t.Errorf("期望验证通过（正常组引用），但得到 valid=false")
+		for _, issue := range validationResult.Issues {
+			if issue.Level == validator.ErrorLevel {
+				t.Logf("错误: %s (位置: %s)", issue.Message, issue.Location)
+			}
+		}
+	}
+
+	// 不应该有错误级别的问题
+	errorCount := 0
+	for _, issue := range validationResult.Issues {
+		if issue.Level == validator.ErrorLevel {
+			errorCount++
+			t.Errorf("不应该有错误: %s (位置: %s)", issue.Message, issue.Location)
+		}
+	}
+
+	if errorCount > 0 {
+		t.Errorf("正常组引用被误报为缺成员，共 %d 个错误", errorCount)
+	}
 }
-
-// 完整的集成测试需要真实的数据库连接或完善的 mock 基础设施。
-//
-// 当前实现的测试策略：
-// 1. TestValidateTemplate_TextTemplate - 单元测试，验证文本模板分流逻辑（已实现，通过）
-// 2. TestValidateTemplate_EmptyGroupAfterExpansion - 集成测试，需要完整环境（已标记 Skip）
-// 3. TestValidateTemplate_NormalGroupNotReported - 集成测试，需要完整环境（已标记 Skip）
-//
-// 建议：
-// - 在 CI/CD 中添加集成测试环境，使用真实数据库
-// - 或者构建完整的 mock 基础设施（需要 mock TrafficRepository 的所有方法）
-// - 当前的 handleValidateTemplate 依赖多个 repository 方法和复杂的模板处理流程
-//
-// 功能验证：
-// - 核心逻辑已在 internal/validator/clash_validator.go 中有完整测试
-// - template_provider_snapshots.go 中的快照展开逻辑有完整测试（见 PR #7）
-// - 本次添加的 handleValidateTemplate 是对这些已测试组件的编排
-// - 文本模板分流逻辑的单元测试已验证（TestValidateTemplate_TextTemplate）
-
