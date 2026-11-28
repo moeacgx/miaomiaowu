@@ -2706,6 +2706,9 @@ func (h *SubscriptionHandler) generateFromTemplate(ctx context.Context, username
 		logger.Info("[模板生成] 空代理组补丁跳过", "error", perr.Error())
 	}
 
+	// 8. 最后一道清理:删掉组里不在下发名单里的节点引用,再补空组
+	result = finalizeClientClashConfig("[模板生成]", result)
+
 	logger.Info("[模板生成] 模板处理完成", "subscribe", subscribeFile.Name, "template", subscribeFile.TemplateFilename, "result_bytes", len(result))
 
 	return []byte(result), nil
