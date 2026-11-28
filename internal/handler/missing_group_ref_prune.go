@@ -153,3 +153,19 @@ func finalizeClientClashConfig(logTag string, result string) string {
 	}
 	return string(out)
 }
+
+// cleanseProxyGroupsBeforeWrite 在交付给客户端或写入磁盘前清洁代理组。
+// 删掉 proxy-groups 里既不是顶层 proxies 节点、也不是代理组、也不是内置名的引用。
+// use 里的集合名保留，删完后空组改成 proxies: [REJECT]。
+// 返回清洁后的数据或清洁失败的错误。失败时不返回部分结果，要求调用者原样处理脏数据。
+func cleanseProxyGroupsBeforeWrite(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return data, nil
+	}
+
+	out, _, _, err := pruneMissingGroupRefs(data)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

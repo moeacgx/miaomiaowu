@@ -1099,6 +1099,19 @@ func (h *SubscriptionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if !isBrowser {
 		w.Header().Set("content-disposition", "attachment;filename*=UTF-8''"+attachmentName)
 	}
+
+	// 下发前最后清洁：删掉失效的代理组引用，空组补丁
+	// 只对 Clash YAML 执行；sing-box JSON、v2ray base64、QX INI 等其他格式跳过
+	if contentType == "text/yaml; charset=utf-8" || contentType == "text/yaml; charset=utf-8; charset=UTF-8" {
+		cleanedData, cleanErr := cleanseProxyGroupsBeforeWrite(data)
+		if cleanErr != nil {
+			logger.Info("[Subscription] 下发前清洁代理组失败，返回500", "error", cleanErr)
+			writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to cleanse proxy groups: %w", cleanErr))
+			return
+		}
+		data = cleanedData
+	}
+
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 
@@ -1495,6 +1508,18 @@ func (h *SubscriptionHandler) serveTokenInvalidResponse(w http.ResponseWriter, r
 	if clientType == "" {
 		w.Header().Set("content-disposition", "attachment;filename*=UTF-8''"+attachmentName)
 	}
+
+	// Token失效响应也要清洁 Clash YAML
+	if contentType == "text/yaml; charset=utf-8" || contentType == "text/yaml; charset=utf-8; charset=UTF-8" {
+		cleanedData, cleanErr := cleanseProxyGroupsBeforeWrite(data)
+		if cleanErr != nil {
+			logger.Info("[Token失效响应清洁] 清洁代理组失败，返回500", "error", cleanErr)
+			writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to cleanse proxy groups: %w", cleanErr))
+			return
+		}
+		data = cleanedData
+	}
+
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 
