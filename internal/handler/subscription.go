@@ -2696,6 +2696,16 @@ func (h *SubscriptionHandler) generateFromTemplate(ctx context.Context, username
 		}
 	}
 
+	// 7. 空代理组补丁:返回前补上 proxies: [REJECT]
+	if patched, patchedGroups, perr := patchEmptyProxyGroups([]byte(result)); perr == nil {
+		result = string(patched)
+		if len(patchedGroups) > 0 {
+			logger.Info("[模板生成] 空代理组补丁完成", "count", len(patchedGroups), "groups", patchedGroups)
+		}
+	} else {
+		logger.Info("[模板生成] 空代理组补丁跳过", "error", perr.Error())
+	}
+
 	logger.Info("[模板生成] 模板处理完成", "subscribe", subscribeFile.Name, "template", subscribeFile.TemplateFilename, "result_bytes", len(result))
 
 	return []byte(result), nil
