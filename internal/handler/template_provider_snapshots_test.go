@@ -49,7 +49,7 @@ proxy-groups:
 		Name: "良心云-HK香港节点", SubscriptionID: 7, Filter: "HK|香港", ProcessMode: "mmw",
 	}})
 	if plan != nil {
-		t.Fatalf("mmw snapshot should stay in use, plan=%#v", plan.clientUses)
+		t.Fatalf("mmw snapshot should not produce a client plan, plan=%#v", plan.clientUses)
 	}
 	if _, ok := providers["未选集合"]; !ok {
 		t.Fatal("unselected provider was removed")
@@ -61,12 +61,19 @@ proxy-groups:
 	if strings.Contains(got, "proxy-provider-snapshots:") {
 		t.Fatalf("snapshot key leaked into processor input:\n%s", got)
 	}
-	proxies := got[strings.Index(got, "proxies:"):]
-	if strings.Contains(proxies, "良心云-HK香港节点") {
+	// mmw 模式：快照名应该从 proxies 里移除，节点名应该在 proxies 里
+	if strings.Contains(got, "- 良心云-HK香港节点\n") {
 		t.Fatalf("snapshot name still listed as a proxy member:\n%s", got)
 	}
-	if !strings.Contains(got, "use:") || !strings.Contains(got, "良心云-HK香港节点") {
-		t.Fatalf("use reference missing:\n%s", got)
+	if !strings.Contains(got, "- HK-1\n") {
+		t.Fatalf("resolved node HK-1 not in proxies:\n%s", got)
+	}
+	// mmw 模式：use 中不应该有这个快照（如果 use 字段还在的话）
+	if strings.Contains(got, "use:") {
+		useSection := got[strings.Index(got, "use:"):]
+		if strings.Contains(useSection, "良心云-HK香港节点") {
+			t.Fatalf("mmw snapshot should not be in use:\n%s", got)
+		}
 	}
 }
 
@@ -138,3 +145,179 @@ proxy-groups:
 		t.Fatalf("old switch input changed:\n%s", prepared)
 	}
 }
+
+func TestMMWSnapshotOnlyInUseExpandsToProxies(t *testing.T) {
+	content := `proxy-provider-snapshots:
+  - name: 千速喵-🇺🇸美国节点
+    subscription_id: 10
+    filter: 🇺🇸|美国|US
+    process_mode: mmw
+proxy-groups:
+  - name: 千速喵-🇺🇸美国节点
+    type: fallback
+    use:
+      - 千速喵-🇺🇸美国节点
+    hidden: true
+`
+	nodes := []storage.Node{
+		{NodeName: "🇺🇸 US-Node1", Enabled: true, Tag: "千速喵", Tags: []string{"千速喵"}},
+		{NodeName: "🇺🇸 US-Node2", Enabled: true, Tag: "千速喵", Tags: []string{"千速喵"}},
+		{NodeName: "🇯🇵 JP-Node", Enabled: true, Tag: "千速喵", Tags: []string{"千速喵"}},
+	}
+	subs := map[int64]storage.ExternalSubscription{10: {ID: 10, Name: "千速喵"}}
+	providers := map[string][]string{}
+	got, _ := applyProxyProviderSnapshots(content, nodes, subs, providers, []proxyProviderSnapshot{{
+		Name: "千速喵-🇺🇸美国节点", SubscriptionID: 10, Filter: "🇺🇸|美国|US", ProcessMode: "mmw",
+	}})
+
+	// 组上不应该有 use 字段
+	if strings.Contains(got, "use:") {
+		t.Fatalf("mmw-only group should not have use field:\n%s", got)
+	}
+	// 应该有 proxies 字段，包含匹配的节点
+	if !strings.Contains(got, "proxies:") {
+		t.Fatalf("missing proxies field:\n%s", got)
+	}
+	if !strings.Contains(got, "US-Node1") || !strings.Contains(got, "US-Node2") {
+		t.Fatalf("filtered US nodes not in proxies:\n%s", got)
+	}
+	if strings.Contains(got, "JP-Node") {
+		t.Fatalf("non-matching JP node should not be in proxies:\n%s", got)
+	}
+	// providers 映射应该有解析结果
+	if len(providers["千速喵-🇺🇸美国节点"]) != 2 {
+		t.Fatalf("providers map should have 2 nodes, got %#v", providers["千速喵-🇺🇸美国节点"])
+	}
+}
+
+func TestMMWSnapshotNoMatchGetsREJECT(t *testing.T) {
+	content := `proxy-provider-snapshots:
+  - name: 千速喵-🇺🇸美国节点
+    subscription_id: 10
+    filter: 🇺🇸|美国|US
+    process_mode: mmw
+proxy-groups:
+  - name: 千速喵-🇺🇸美国节点
+    type: fallback
+    use:
+      - 千速喵-🇺🇸美国节点
+`
+	nodes := []storage.Node{
+		{NodeName: "🇯🇵 JP-Node", Enabled: true, Tag: "千速喵", Tags: []string{"千速喵"}},
+		{NodeName: "🇭🇰 HK-Node", Enabled: true, Tag: "千速喵", Tags: []string{"千速喵"}},
+	}
+	subs := map[int64]storage.ExternalSubscription{10: {ID: 10, Name: "千速喵"}}
+	providers := map[string][]string{}
+	got, _ := applyProxyProviderSnapshots(content, nodes, subs, providers, []proxyProviderSnapshot{{
+		Name: "千速喵-🇺🇸美国节点", SubscriptionID: 10, Filter: "🇺🇸|美国|US", ProcessMode: "mmw",
+	}})
+
+	// 组应该存在，包含 REJECT
+	if !strings.Contains(got, "proxy-groups:") {
+		t.Fatalf("proxy-groups section missing:\n%s", got)
+	}
+	if !strings.Contains(got, "千速喵") && !strings.Contains(got, "美国节点") {
+		t.Fatalf("group name missing:\n%s", got)
+	}
+	if !strings.Contains(got, "REJECT") {
+		t.Fatalf("group should contain REJECT when no nodes match:\n%s", got)
+	}
+	// 不应该包含不匹配的节点
+	if strings.Contains(got, "JP-Node") || strings.Contains(got, "HK-Node") {
+		t.Fatalf("non-matching nodes should not be in group:\n%s", got)
+	}
+	// providers 映射应该只有 REJECT
+	if len(providers["千速喵-🇺🇸美国节点"]) != 1 || providers["千速喵-🇺🇸美国节点"][0] != "REJECT" {
+		t.Fatalf("providers map should have [REJECT], got %#v", providers["千速喵-🇺🇸美国节点"])
+	}
+}
+
+func TestMMWAndClientSnapshotsMixed(t *testing.T) {
+	content := `proxy-provider-snapshots:
+  - name: mmw快照
+    subscription_id: 1
+    filter: US
+    process_mode: mmw
+  - name: client快照
+    subscription_id: 2
+    process_mode: client
+proxy-groups:
+  - name: 混合组
+    type: select
+    use:
+      - mmw快照
+      - client快照
+    proxies:
+      - 其他组
+`
+	nodes := []storage.Node{
+		{NodeName: "US-1", Enabled: true, Tag: "订阅1", Tags: []string{"订阅1"}},
+	}
+	subs := map[int64]storage.ExternalSubscription{
+		1: {ID: 1, Name: "订阅1"},
+		2: {ID: 2, Name: "订阅2"},
+	}
+	providers := map[string][]string{}
+	got, plan := applyProxyProviderSnapshots(content, nodes, subs, providers, []proxyProviderSnapshot{
+		{Name: "mmw快照", SubscriptionID: 1, Filter: "US", ProcessMode: "mmw"},
+		{Name: "client快照", SubscriptionID: 2, ProcessMode: "client"},
+	})
+
+	// client快照应该在 plan 里
+	if plan == nil || len(plan.clientUses["混合组"]) != 1 || plan.clientUses["混合组"][0] != "client快照" {
+		t.Fatalf("client plan missing or wrong: %#v", plan)
+	}
+	// mmw快照应该展开到 proxies
+	if !strings.Contains(got, "US-1") {
+		t.Fatalf("mmw resolved node not in proxies:\n%s", got)
+	}
+	// use 里不应该有 mmw快照
+	useIdx := strings.Index(got, "use:")
+	if useIdx != -1 {
+		useSection := got[useIdx:]
+		if strings.Contains(useSection, "mmw快照") {
+			t.Fatalf("mmw snapshot should not be in use:\n%s", got)
+		}
+	}
+	// 其他组引用应该保留
+	if !strings.Contains(got, "其他组") {
+		t.Fatalf("non-snapshot proxy reference removed:\n%s", got)
+	}
+}
+
+func TestGroupReferenceNotExpandedByMMW(t *testing.T) {
+	content := `proxy-provider-snapshots:
+  - name: mmw快照
+    subscription_id: 1
+    process_mode: mmw
+proxy-groups:
+  - name: 上层组
+    type: select
+    proxies:
+      - mmw快照
+      - 其他组
+`
+	nodes := []storage.Node{
+		{NodeName: "节点1", Enabled: true, Tag: "订阅1", Tags: []string{"订阅1"}},
+	}
+	subs := map[int64]storage.ExternalSubscription{1: {ID: 1, Name: "订阅1"}}
+	providers := map[string][]string{}
+	got, _ := applyProxyProviderSnapshots(content, nodes, subs, providers, []proxyProviderSnapshot{
+		{Name: "mmw快照", SubscriptionID: 1, ProcessMode: "mmw"},
+	})
+
+	// proxies 里的快照名（组引用）应该保留，不应该被展开
+	proxiesSection := got[strings.Index(got, "proxies:"):]
+	if !strings.Contains(proxiesSection, "mmw快照") {
+		t.Fatalf("snapshot name in proxies should be kept (it was a group reference):\n%s", got)
+	}
+	// 不应该展开成节点
+	if strings.Contains(got, "节点1") {
+		t.Fatalf("group reference should not be expanded:\n%s", got)
+	}
+	// 其他组引用应该保留
+	if !strings.Contains(got, "其他组") {
+		t.Fatalf("non-snapshot group reference removed:\n%s", got)
+	}
+}
+
