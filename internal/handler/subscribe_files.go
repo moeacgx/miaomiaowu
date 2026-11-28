@@ -306,8 +306,18 @@ func (h *subscribeFilesHandler) handleImport(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// 写入磁盘前清洁 Clash YAML：删掉失效的代理组引用，空组补丁
+	cleanBody := body
+	if cleansed, cleanErr := cleanseProxyGroupsBeforeWrite(body); cleanErr != nil {
+		logger.Info("[导入清洁] 清洁代理组失败，拒绝保存", "url", req.URL, "error", cleanErr)
+		writeError(w, http.StatusBadRequest, fmt.Errorf("failed to cleanse proxy groups: %w", cleanErr))
+		return
+	} else {
+		cleanBody = cleansed
+	}
+
 	filePath := filepath.Join(subscribesDir, filename)
-	if err := os.WriteFile(filePath, body, 0644); err != nil {
+	if err := os.WriteFile(filePath, cleanBody, 0644); err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("保存订阅文件失败"))
 		return
 	}
@@ -400,9 +410,22 @@ func (h *subscribeFilesHandler) handleUpload(w http.ResponseWriter, r *http.Requ
 			return
 		}
 
+		// 覆写物理文件前清洁：删掉失效的代理组引用，空组补丁
+		cleanContent := content
+		if !rawOutput {
+			// 尝试清洁，失败则拒绝覆写防止脏配置落地
+			if cleansed, cleanErr := cleanseProxyGroupsBeforeWrite(content); cleanErr != nil {
+				logger.Info("[上传覆盖清洁] 清洁代理组失败，拒绝覆写", "id", overwriteID, "error", cleanErr)
+				writeError(w, http.StatusBadRequest, fmt.Errorf("failed to cleanse proxy groups: %w", cleanErr))
+				return
+			} else {
+				cleanContent = cleansed
+			}
+		}
+
 		// 覆写物理文件
 		filePath := filepath.Join(subscribesDir, existing.Filename)
-		if err := os.WriteFile(filePath, content, 0644); err != nil {
+		if err := os.WriteFile(filePath, cleanContent, 0644); err != nil {
 			writeError(w, http.StatusInternalServerError, errors.New("保存订阅文件失败"))
 			return
 		}

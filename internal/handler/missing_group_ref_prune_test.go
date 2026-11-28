@@ -222,3 +222,203 @@ proxy-groups:
 		t.Errorf("无需清理时应原样返回: removed=%v patched=%v", removed, patched)
 	}
 }
+
+// ==================== cleanseProxyGroupsBeforeWrite 测试集合 ====================
+
+func TestCleanseProxyGroupsBeforeWrite_RemovesMissingKeepsExisting(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: g1
+    type: select
+    proxies:
+      - ghost-node
+      - real-node
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := parsePruneResult(t, out)
+	got, _ := groupProxies(cfg, "g1")
+	if len(got) != 1 || got[0] != "real-node" {
+		t.Errorf("g1 proxies = %v, want [real-node]", got)
+	}
+	if strings.Contains(string(out), "ghost-node") {
+		t.Error("ghost-node 仍在输出里")
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_KeepsExistingGroupRef(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: outer
+    type: select
+    proxies:
+      - inner
+      - ghost
+  - name: inner
+    type: select
+    proxies:
+      - real-node
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := groupProxies(parsePruneResult(t, out), "outer")
+	if len(got) != 1 || got[0] != "inner" {
+		t.Errorf("outer proxies = %v, want [inner]", got)
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_KeepsDIRECTREJECT(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: g1
+    type: select
+    proxies:
+      - DIRECT
+      - REJECT
+      - REJECT-DROP
+      - PROXY
+      - PASS
+      - ghost
+      - real-node
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := groupProxies(parsePruneResult(t, out), "g1")
+	want := []string{"DIRECT", "REJECT", "REJECT-DROP", "PROXY", "PASS", "real-node"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("g1 proxies = %v, want %v", got, want)
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_EmptyGroupBecomesReject(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: all-missing
+    type: select
+    proxies:
+      - ghost1
+      - ghost2
+  - name: ok
+    type: select
+    proxies:
+      - real-node
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := parsePruneResult(t, out)
+	got, _ := groupProxies(cfg, "all-missing")
+	if len(got) != 1 || got[0] != "REJECT" {
+		t.Errorf("all-missing proxies = %v, want [REJECT]", got)
+	}
+	ok, _ := groupProxies(cfg, "ok")
+	if len(ok) != 1 || ok[0] != "real-node" {
+		t.Errorf("ok proxies = %v", ok)
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_PreservesUse(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: g1
+    type: select
+    use:
+      - my-provider
+    proxies:
+      - ghost
+      - real-node
+  - name: only-use
+    type: select
+    use:
+      - my-provider
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := parsePruneResult(t, out)
+	for _, g := range cfg.Groups {
+		if len(g.Use) != 1 || g.Use[0] != "my-provider" {
+			t.Errorf("组 %s 的 use = %v, want [my-provider]", g.Name, g.Use)
+		}
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_AlreadyEmptyGroupBecomesReject(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+proxy-groups:
+  - name: empty-group
+    type: select
+  - name: ok
+    type: select
+    proxies:
+      - real-node
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := parsePruneResult(t, out)
+	got, _ := groupProxies(cfg, "empty-group")
+	if len(got) != 1 || got[0] != "REJECT" {
+		t.Errorf("empty-group proxies = %v, want [REJECT]", got)
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_NoProxyGroupsReturnAsIs(t *testing.T) {
+	input := `proxies:
+  - name: real-node
+    type: ss
+    server: 1.2.3.4
+    port: 443
+`
+	out, err := cleanseProxyGroupsBeforeWrite([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != input {
+		t.Errorf("无 proxy-groups 时应原样返回")
+	}
+}
+
+func TestCleanseProxyGroupsBeforeWrite_EmptyInput(t *testing.T) {
+	out, err := cleanseProxyGroupsBeforeWrite([]byte{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 0 {
+		t.Errorf("空输入应返回空")
+	}
+}
+
