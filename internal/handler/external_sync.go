@@ -1194,6 +1194,13 @@ type confirmExternalSyncRequest struct {
 }
 
 func NewConfirmExternalSyncHandler(repo *storage.TrafficRepository) http.Handler {
+	return newConfirmExternalSyncHandler(repo, RefreshAllTemplateSubscriptions)
+}
+
+// newConfirmExternalSyncHandler 允许测试注入模板刷新函数，避免测试依赖真实订阅文件和外网。
+// 确认保存只在确实新增了节点后才刷新：手动同步期间新节点还没入库，末尾那次刷新写出的
+// 是「没有这些新节点」的旧内容，需要这次刷新覆盖它。
+func newConfirmExternalSyncHandler(repo *storage.TrafficRepository, refreshTemplates func(*storage.TrafficRepository, string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -1240,6 +1247,11 @@ func NewConfirmExternalSyncHandler(repo *storage.TrafficRepository) http.Handler
 				writeError(w, http.StatusInternalServerError, err)
 				return
 			}
+		}
+		// 新节点已入库，重新生成绑定了模板的订阅，让模板订阅按标签取到这些节点。
+		// 一个新节点都没保存时不刷新，避免无意义地重写订阅文件。
+		if len(created) > 0 && refreshTemplates != nil {
+			refreshTemplates(repo, username)
 		}
 		respondJSON(w, http.StatusOK, map[string]any{
 			"message": fmt.Sprintf("已保存 %d 个新增节点", len(created)), "created_count": len(created),
