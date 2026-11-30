@@ -9,6 +9,7 @@
     "build:only": "tsc -b && vite build",
     "lint": "eslint .",
     "test:proxy-collections": "node --experimental-strip-types --test src/lib/template-v3-proxy-collections.test.ts",
+    "test:missing-proxies": "node --experimental-strip-types --test src/lib/template-v3-missing-proxies.test.ts",
     "preview": "vite preview",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
