@@ -99,11 +99,17 @@ func renameExternalSubscriptionNodePrefixes(ctx context.Context, repo *storage.T
 			seenDelete[name] = true
 			if err := deleteNodeFromYAMLFiles(subscribeDir, name); err != nil {
 				logger.Info("[外部订阅前缀] 从 YAML 删除重复节点失败", "node_name", name, "error", err)
+			} else {
+				// 同步删除规则模板中的节点
+				_ = globalTemplateSyncManager.DeleteNodeFromTemplatesWithLock(name)
 			}
 		}
 		if len(yamlUpdates) > 0 {
 			if err := batchSyncNodesToYAMLFiles(subscribeDir, yamlUpdates); err != nil {
 				logger.Info("[外部订阅前缀] 批量同步节点到 YAML 失败", "count", len(yamlUpdates), "error", err)
+			} else {
+				// 同步更新规则模板中的节点名
+				_ = globalTemplateSyncManager.BatchSyncNodeNamesInTemplatesWithLock(yamlUpdates)
 			}
 		}
 	}

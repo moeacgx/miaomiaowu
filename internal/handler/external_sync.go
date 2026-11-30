@@ -29,6 +29,10 @@ const defaultNodeNameFilterPattern = "剩余|流量|到期|订阅|时间|重置"
 
 const externalSyncSelectionTTL = 10 * time.Minute
 
+// globalTemplateSyncManager 用于外部订阅同步时更新规则模板
+// 使用全局实例以保证和手动同步使用同一把锁
+var globalTemplateSyncManager = NewYAMLSyncManager("")
+
 type externalSyncCandidate struct {
 	ID               string `json:"id"`
 	SubscriptionName string `json:"subscription_name"`
@@ -622,6 +626,9 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 				if subscribeDir != "" {
 					if err := deleteNodeFromYAMLFiles(subscribeDir, existing.NodeName); err != nil {
 						logger.Info("[外部订阅同步] 从YAML删除已过滤历史节点失败", "node_name", existing.NodeName, "error", err)
+					} else {
+						// 同步删除规则模板中的节点
+						_ = globalTemplateSyncManager.DeleteNodeFromTemplatesWithLock(existing.NodeName)
 					}
 				}
 				continue
@@ -798,6 +805,9 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			if subscribeDir != "" && dupName != "" && !renamedFrom[dupName] {
 				if err := deleteNodeFromYAMLFiles(subscribeDir, dupName); err != nil {
 					logger.Info("[外部订阅同步] 从YAML删除前缀重复节点失败", "node_name", dupName, "error", err)
+				} else {
+					// 同步删除规则模板中的节点
+					_ = globalTemplateSyncManager.DeleteNodeFromTemplatesWithLock(dupName)
 				}
 			}
 		}
@@ -806,6 +816,9 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	if subscribeDir != "" && len(yamlUpdates) > 0 {
 		if err := batchSyncNodesToYAMLFiles(subscribeDir, yamlUpdates); err != nil {
 			logger.Info("[外部订阅同步] 批量同步节点到YAML文件失败", "count", len(yamlUpdates), "error", err)
+		} else {
+			// 同步更新规则模板中的节点名
+			_ = globalTemplateSyncManager.BatchSyncNodeNamesInTemplatesWithLock(yamlUpdates)
 		}
 	}
 
@@ -831,6 +844,9 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 			if subscribeDir != "" {
 				if err := deleteNodeFromYAMLFiles(subscribeDir, existing.NodeName); err != nil {
 					logger.Info("[外部订阅同步] 从YAML删除失效节点失败", "node_name", existing.NodeName, "error", err)
+				} else {
+					// 同步删除规则模板中的节点
+					_ = globalTemplateSyncManager.DeleteNodeFromTemplatesWithLock(existing.NodeName)
 				}
 			}
 		}

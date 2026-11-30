@@ -168,3 +168,46 @@ func (m *YAMLSyncManager) BatchSyncNodes(updates []NodeUpdate) error {
 
 	return nil
 }
+
+// SyncNodeNameInTemplatesWithLock 只同步规则模板，使用内部锁，供外部订阅同步使用
+// 外部订阅同步已经调用了 batchSyncNodesToYAMLFiles，这里只需要同步模板
+func (m *YAMLSyncManager) SyncNodeNameInTemplatesWithLock(oldNodeName, newNodeName string) error {
+	if oldNodeName == newNodeName {
+		return nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return syncNodeNameInTemplates(m.templatesDir, oldNodeName, newNodeName)
+}
+
+// DeleteNodeFromTemplatesWithLock 只从规则模板删除节点，使用内部锁，供外部订阅同步使用
+// 外部订阅同步已经调用了 deleteNodeFromYAMLFiles，这里只需要同步模板
+func (m *YAMLSyncManager) DeleteNodeFromTemplatesWithLock(nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return deleteNodeFromTemplates(m.templatesDir, nodeName)
+}
+
+// BatchSyncNodeNamesInTemplatesWithLock 批量同步规则模板中的节点名，使用内部锁
+// 供外部订阅同步使用，只改模板，不改订阅 YAML
+func (m *YAMLSyncManager) BatchSyncNodeNamesInTemplatesWithLock(updates []NodeUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, update := range updates {
+		if update.OldName != update.NewName {
+			if err := syncNodeNameInTemplates(m.templatesDir, update.OldName, update.NewName); err != nil {
+				logger.Info("[YAML同步] 模板同步失败", "node_name", update.OldName, "error", err)
+			}
+		}
+	}
+
+	return nil
+}
