@@ -63,16 +63,7 @@ import {
   filterMissingProxiesFromGroups,
   parseMissingProxyIssues,
   planMissingProxyFilter,
-  type MissingProxyFilterPlanItem,
-  type MissingProxyRef,
 } from '@/lib/template-v3-missing-proxies'
-
-interface MissingProxyPrompt {
-  content: string
-  validation: any
-  refs: MissingProxyRef[]
-  plan: MissingProxyFilterPlanItem[]
-}
 
 export const Route = createFileRoute('/templates-v3/')({
   beforeLoad: () => {
@@ -97,9 +88,7 @@ function TemplatesV3Page() {
   const [isRenameDialogOpen, setIsRenameDialogOpen] = useState(false)
   const [isCloseConfirmOpen, setIsCloseConfirmOpen] = useState(false)
   const [isDraftRecoveryOpen, setIsDraftRecoveryOpen] = useState(false)
-  // 保存自检发现模板里写着不存在的节点时，等用户确认是否过滤。ref 让确认和关闭两条路径只处理一次。
-  const [missingProxyPrompt, setMissingProxyPrompt] = useState<MissingProxyPrompt | null>(null)
-  const missingProxyPromptRef = useRef<MissingProxyPrompt | null>(null)
+  // missingProxyPrompt 相关已删除，改为自动过滤
 
   // Editing state
   const [editingTemplateName, setEditingTemplateName] = useState<string | null>(null)
@@ -578,7 +567,7 @@ function TemplatesV3Page() {
 
   // Handle save
   const handleSave = async () => {
-    if (!editingTemplateName || missingProxyPromptRef.current) return
+    if (!editingTemplateName) return
     let content = templateContent
     if (editorTab === 'visual') {
       content = applyVisualToContent(templateContent)
@@ -588,14 +577,22 @@ function TemplatesV3Page() {
     try {
       const validation = await validateTemplate(content)
 
-      // 发现模板 proxies 里写着不存在的节点：先不保存，问用户是否过滤
+      // 发现模板 proxies 里写着不存在的节点：自动过滤，不再确认
       if (!validation.valid) {
         const refs = parseMissingProxyIssues(validation.issues)
         const plan = planMissingProxyFilter(content, refs)
         if (plan.length > 0) {
-          const prompt = { content, validation, refs, plan }
-          missingProxyPromptRef.current = prompt
-          setMissingProxyPrompt(prompt)
+          // 自动过滤并保存
+          const filtered = filterMissingProxiesFromContent(content, refs)
+          setTemplateContent(filtered)
+          setProxyGroups(groups => filterMissingProxiesFromGroups(groups, refs))
+
+          try {
+            await persistTemplateContent(filtered)
+            reportValidation(await validateTemplate(filtered))
+          } catch (error: any) {
+            handleSaveError(error, filtered)
+          }
           return
         }
       }
@@ -607,40 +604,6 @@ function TemplatesV3Page() {
       reportValidation(validation)
     } catch (error: any) {
       handleSaveError(error, content)
-    }
-  }
-
-  // 「过滤并保存」：只从对应代理组的 proxies 删掉缺的节点，YAML 与可视化状态同步，保存后再校验一次
-  const handleConfirmFilterMissing = async () => {
-    const prompt = missingProxyPromptRef.current
-    if (!prompt) return
-    missingProxyPromptRef.current = null
-    setMissingProxyPrompt(null)
-
-    const filtered = filterMissingProxiesFromContent(prompt.content, prompt.refs)
-    setTemplateContent(filtered)
-    setProxyGroups(groups => filterMissingProxiesFromGroups(groups, prompt.refs))
-
-    try {
-      await persistTemplateContent(filtered)
-      reportValidation(await validateTemplate(filtered))
-    } catch (error: any) {
-      handleSaveError(error, filtered)
-    }
-  }
-
-  // 「先不改」、点遮罩、按 Esc：保存原文，再提示原来的错误列表
-  const handleDeclineFilterMissing = async () => {
-    const prompt = missingProxyPromptRef.current
-    if (!prompt) return
-    missingProxyPromptRef.current = null
-    setMissingProxyPrompt(null)
-
-    try {
-      await persistTemplateContent(prompt.content)
-      reportValidation(prompt.validation)
-    } catch (error: any) {
-      handleSaveError(error, prompt.content)
     }
   }
 
@@ -1459,45 +1422,6 @@ function TemplatesV3Page() {
             <AlertDialogAction onClick={doCloseEditor}>
               确定关闭
             </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Missing proxies filter confirmation */}
-      <AlertDialog
-        open={missingProxyPrompt !== null}
-        onOpenChange={(open) => {
-          if (!open) void handleDeclineFilterMissing()
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>发现代理组引用了不存在的节点</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm">
-                <p>这些名字是写在模板 proxies 里的，订阅同步少了节点不会自动改模板。</p>
-                <p>过滤只会从模板里删掉下面列出的名字，不动 use、filter、exclude-filter 和代理集合副本。</p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="max-h-64 space-y-3 overflow-y-auto text-sm">
-            {missingProxyPrompt?.plan.map((item) => (
-              <div key={item.group} className="space-y-1">
-                <div className="font-medium break-all">代理组「{item.group}」将删除：</div>
-                <ul className="list-disc space-y-0.5 pl-5 break-all text-muted-foreground">
-                  {item.names.map((name) => (
-                    <li key={name}>{name}</li>
-                  ))}
-                </ul>
-                {item.becomesEmpty && (
-                  <div className="text-destructive">删完后这个组会是空的，保存后仍会报错</div>
-                )}
-              </div>
-            ))}
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>先不改</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleConfirmFilterMissing()}>过滤并保存</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -5,20 +5,22 @@ import (
 	"sync"
 )
 
-// YAMLSyncManager manages concurrent access to YAML subscription files
+// YAMLSyncManager manages concurrent access to YAML subscription files and rule templates
 type YAMLSyncManager struct {
 	mu           sync.Mutex
 	subscribeDir string
+	templatesDir string
 }
 
 // NewYAMLSyncManager creates a new YAML sync manager
 func NewYAMLSyncManager(subscribeDir string) *YAMLSyncManager {
 	return &YAMLSyncManager{
 		subscribeDir: subscribeDir,
+		templatesDir: "rule_templates",
 	}
 }
 
-// SyncNode synchronizes a node update to YAML files with proper locking
+// SyncNode synchronizes a node update to YAML files and rule templates with proper locking
 func (m *YAMLSyncManager) SyncNode(oldNodeName, newNodeName string, clashConfigJSON string) error {
 	if m.subscribeDir == "" {
 		return nil // No-op if subscribe directory is not configured
@@ -28,16 +30,26 @@ func (m *YAMLSyncManager) SyncNode(oldNodeName, newNodeName string, clashConfigJ
 	defer m.mu.Unlock()
 
 	logger.Info("[YAML同步] 开始同步节点", "old_name", oldNodeName, "new_name", newNodeName)
+
+	// Sync to subscription YAML files
 	err := syncNodeToYAMLFiles(m.subscribeDir, oldNodeName, newNodeName, clashConfigJSON)
 	if err != nil {
 		logger.Info("[YAML同步] 节点同步失败", "node_name", oldNodeName, "error", err)
 	} else {
 		logger.Info("[YAML同步] 节点同步成功", "node_name", newNodeName)
 	}
+
+	// If node was renamed, also update rule templates
+	if oldNodeName != newNodeName {
+		if err := syncNodeNameInTemplates(m.templatesDir, oldNodeName, newNodeName); err != nil {
+			logger.Info("[YAML同步] 模板同步失败", "node_name", oldNodeName, "error", err)
+		}
+	}
+
 	return err
 }
 
-// DeleteNode deletes a node from YAML files with proper locking
+// DeleteNode deletes a node from YAML files and rule templates with proper locking
 func (m *YAMLSyncManager) DeleteNode(nodeName string) error {
 	if m.subscribeDir == "" {
 		return nil // No-op if subscribe directory is not configured
@@ -47,6 +59,8 @@ func (m *YAMLSyncManager) DeleteNode(nodeName string) error {
 	defer m.mu.Unlock()
 
 	logger.Info("[YAML同步] 开始删除节点", "node_name", nodeName)
+
+	// Delete from subscription YAML files
 	affectedFiles, err := deleteNodeFromYAMLFilesWithLog(m.subscribeDir, nodeName)
 	if err != nil {
 		logger.Info("[YAML同步] 节点删除失败", "node_name", nodeName, "error", err)
@@ -55,6 +69,12 @@ func (m *YAMLSyncManager) DeleteNode(nodeName string) error {
 	} else {
 		logger.Info("[YAML同步] 节点未在任何订阅文件中找到", "node_name", nodeName)
 	}
+
+	// Also delete from rule templates
+	if err := deleteNodeFromTemplates(m.templatesDir, nodeName); err != nil {
+		logger.Info("[YAML同步] 模板删除失败", "node_name", nodeName, "error", err)
+	}
+
 	return err
 }
 
@@ -73,7 +93,7 @@ func (m *YAMLSyncManager) BatchDeleteNodes(nodeNames []string) error {
 	successCount := 0
 	failCount := 0
 
-	// Delete all nodes in a single locked operation
+	// Delete all nodes from subscription files in a single locked operation
 	for _, nodeName := range nodeNames {
 		affectedFiles, err := deleteNodeFromYAMLFilesWithLog(m.subscribeDir, nodeName)
 		if err != nil {
@@ -98,6 +118,13 @@ func (m *YAMLSyncManager) BatchDeleteNodes(nodeNames []string) error {
 		}
 	} else {
 		logger.Info("[YAML同步] 批量删除完成但未找到节点", "count", len(nodeNames))
+	}
+
+	// Also delete from rule templates
+	for _, nodeName := range nodeNames {
+		if err := deleteNodeFromTemplates(m.templatesDir, nodeName); err != nil {
+			logger.Info("[YAML同步] 模板删除失败", "node_name", nodeName, "error", err)
+		}
 	}
 
 	return nil
@@ -129,5 +156,58 @@ func (m *YAMLSyncManager) BatchSyncNodes(updates []NodeUpdate) error {
 	}
 
 	logger.Info("[YAML同步] 批量同步完成")
+
+	// Also update rule templates for renamed nodes
+	for _, update := range updates {
+		if update.OldName != update.NewName {
+			if err := syncNodeNameInTemplates(m.templatesDir, update.OldName, update.NewName); err != nil {
+				logger.Info("[YAML同步] 模板同步失败", "node_name", update.OldName, "error", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// SyncNodeNameInTemplatesWithLock 只同步规则模板，使用内部锁，供外部订阅同步使用
+// 外部订阅同步已经调用了 batchSyncNodesToYAMLFiles，这里只需要同步模板
+func (m *YAMLSyncManager) SyncNodeNameInTemplatesWithLock(oldNodeName, newNodeName string) error {
+	if oldNodeName == newNodeName {
+		return nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return syncNodeNameInTemplates(m.templatesDir, oldNodeName, newNodeName)
+}
+
+// DeleteNodeFromTemplatesWithLock 只从规则模板删除节点，使用内部锁，供外部订阅同步使用
+// 外部订阅同步已经调用了 deleteNodeFromYAMLFiles，这里只需要同步模板
+func (m *YAMLSyncManager) DeleteNodeFromTemplatesWithLock(nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return deleteNodeFromTemplates(m.templatesDir, nodeName)
+}
+
+// BatchSyncNodeNamesInTemplatesWithLock 批量同步规则模板中的节点名，使用内部锁
+// 供外部订阅同步使用，只改模板，不改订阅 YAML
+func (m *YAMLSyncManager) BatchSyncNodeNamesInTemplatesWithLock(updates []NodeUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, update := range updates {
+		if update.OldName != update.NewName {
+			if err := syncNodeNameInTemplates(m.templatesDir, update.OldName, update.NewName); err != nil {
+				logger.Info("[YAML同步] 模板同步失败", "node_name", update.OldName, "error", err)
+			}
+		}
+	}
+
 	return nil
 }
