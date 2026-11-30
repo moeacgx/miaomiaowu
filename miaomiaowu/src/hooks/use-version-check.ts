@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-const CURRENT_VERSION = '0.10.14'
+const CURRENT_VERSION = '0.10.15'
 const GITHUB_API_URL = 'https://api.github.com/repos/moeacgx/miaomiaowu/releases/latest'
 
 interface GitHubRelease {
