@@ -11,6 +11,7 @@ import (
 	"io"
 	"miaomiaowu/internal/logger"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -59,6 +60,7 @@ type manualExternalSyncResult struct {
 	CreatedCount int
 	DeletedCount int
 	Candidates   []externalSyncCandidate
+	Failures     []string
 }
 
 func randomExternalSyncID() (string, error) {
@@ -124,6 +126,59 @@ func applyNodeNameFilterToProxies(proxies []any, filterRegex *regexp.Regexp, fil
 	return filteredProxies, filteredCount
 }
 
+// 只识别上游明确给出的失败提示，避免把正常的到期日期、流量统计或订阅链接当作错误展示。
+var subscriptionFailureNotices = []struct {
+	pattern *regexp.Regexp
+	reason  string
+}{
+	{regexp.MustCompile(`(?i)(?:订阅|套餐|服务|账户|账号)\s*(?:已经|已)\s*(?:过期|到期)|(?:subscription|plan) (?:has )?expired`), "订阅已过期，需要续费"},
+	{regexp.MustCompile(`(?i)流量(?:已经|已)?(?:用完|耗尽|用尽|超限)|(?:traffic|data) (?:limit exceeded|exhausted)`), "订阅流量已用尽"},
+	{regexp.MustCompile(`(?i)订阅(?:链接|地址)(?:已)?(?:失效|无效)|invalid subscription (?:link|url)`), "订阅链接无效或已失效"},
+}
+
+var plainSubscriptionNotice = regexp.MustCompile(`^[\p{Han} ，。！：、；,.!:]{2,80}$`)
+
+func subscriptionFailureReason(text string) string {
+	text = strings.TrimSpace(text)
+	for _, notice := range subscriptionFailureNotices {
+		if notice.pattern.MatchString(text) {
+			if plainSubscriptionNotice.MatchString(text) {
+				return text
+			}
+			return notice.reason
+		}
+	}
+	return ""
+}
+
+func subscriptionResponseError(body []byte, content map[string]any) string {
+	for _, field := range []string{"message", "error", "msg"} {
+		text, _ := content[field].(string)
+		if reason := subscriptionFailureReason(text); reason != "" {
+			return reason
+		}
+	}
+	if content == nil && len(body) <= 1024 {
+		return subscriptionFailureReason(string(body))
+	}
+	return ""
+}
+
+// 仅在没有可同步节点时检查本次返回的原始名称，不能用本地缓存的到期时间推断失败原因。
+func noSyncableNodesError(original []any, remaining int) error {
+	for _, proxy := range original {
+		entry, _ := proxy.(map[string]any)
+		name, _ := entry["name"].(string)
+		if reason := subscriptionFailureReason(name); reason != "" {
+			return errors.New(reason)
+		}
+	}
+	if remaining == 0 {
+		return fmt.Errorf("订阅返回的 %d 个节点均被名称过滤规则排除，请检查节点过滤设置", len(original))
+	}
+	return fmt.Errorf("订阅返回 %d 个节点，名称过滤排除 %d 个，其余 %d 个节点名称缺失或配置格式无效", len(original), len(original)-remaining, remaining)
+}
+
 // syncExternalSubscriptionsManual is for manual sync triggered by user - syncs ALL external subscriptions regardless of ForceSyncExternal setting
 func syncExternalSubscriptionsManual(ctx context.Context, repo *storage.TrafficRepository, subscribeDir, username string) (manualExternalSyncResult, error) {
 	var result manualExternalSyncResult
@@ -185,6 +240,7 @@ func syncExternalSubscriptionsManual(ctx context.Context, repo *storage.TrafficR
 		stats, updatedSub, candidates, err := syncSingleExternalSubscriptionWithSelection(ctx, client, repo, subscribeDir, username, sub, userSettings, true)
 		if err != nil {
 			logger.Info("[外部订阅同步-手动] 同步订阅失败", "index", i+1, "total", len(externalSubs), "name", sub.Name, "error", err)
+			result.Failures = append(result.Failures, fmt.Sprintf("%s：%v", sub.Name, err))
 			continue
 		}
 
@@ -206,6 +262,9 @@ func syncExternalSubscriptionsManual(ctx context.Context, repo *storage.TrafficR
 
 	logger.Info("[外部订阅同步-手动] 同步完成", "user", username, "subscription_count", len(externalSubs), "total_nodes", totalNodesSynced)
 
+	if len(result.Failures) == len(externalSubs) {
+		return result, errors.New(strings.Join(result.Failures, "；"))
+	}
 	return result, nil
 }
 
@@ -395,7 +454,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	syncScope := settings.SyncScope
 	keepNodeName := settings.KeepNodeName
 
-	logger.Info("[外部订阅同步] 开始获取订阅内容", "name", sub.Name, "url", sub.URL)
+	logger.Info("[外部订阅同步] 开始获取订阅内容", "name", sub.Name)
 
 	if err := validateFetchURL(sub.URL); err != nil {
 		return externalSyncStats{}, sub, nil, err
@@ -403,8 +462,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	// Fetch subscription content
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
 	if err != nil {
-		logger.Info("[外部订阅同步] 创建HTTP请求失败", "error", err)
-		return externalSyncStats{}, sub, nil, fmt.Errorf("create request: %w", err)
+		return externalSyncStats{}, sub, nil, errors.New("无法创建订阅请求，请检查订阅链接")
 	}
 
 	// 使用订阅保存的 User-Agent，如果为空则使用默认值
@@ -417,8 +475,12 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.Info("[外部订阅同步] 请求订阅URL失败", "error", err)
-		return externalSyncStats{}, sub, nil, fmt.Errorf("fetch subscription: %w", err)
+		// 请求错误通常含完整订阅链接，仅向用户返回底层失败原因。
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
+		return externalSyncStats{}, sub, nil, fmt.Errorf("获取订阅失败：%w", err)
 	}
 	defer resp.Body.Close()
 
@@ -426,7 +488,14 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	if resp.StatusCode != http.StatusOK {
 		logger.Info("[外部订阅同步] 订阅返回非200状态码", "status_code", resp.StatusCode)
-		return externalSyncStats{}, sub, nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var content map[string]any
+		_ = json.Unmarshal(body, &content)
+		reason := subscriptionResponseError(body, content)
+		if reason == "" {
+			reason = http.StatusText(resp.StatusCode)
+		}
+		return externalSyncStats{}, sub, nil, fmt.Errorf("订阅服务返回 HTTP %d %s", resp.StatusCode, reason)
 	}
 
 	// Parse subscription-userinfo header if sync_traffic is enabled
@@ -497,12 +566,15 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 
 	if len(proxies) == 0 {
 		logger.Info("[外部订阅同步] 订阅中未找到节点(proxies)数据")
-		return externalSyncStats{}, sub, nil, fmt.Errorf("no proxies found in subscription")
+		if reason := subscriptionResponseError(body, yamlContent); reason != "" {
+			return externalSyncStats{}, sub, nil, errors.New(reason)
+		}
+		return externalSyncStats{}, sub, nil, errors.New("订阅内容中未解析到 Clash 或 V2Ray 节点")
 	}
 
 	logger.Info("[外部订阅同步] 解析到节点", "name", sub.Name, "count", len(proxies))
 
-	// Apply node name filter if configured
+	originalProxies := proxies
 	nodeNameFilter := strings.TrimSpace(settings.NodeNameFilter)
 	var filterRegex *regexp.Regexp
 	if nodeNameFilter != "" {
@@ -584,8 +656,7 @@ func syncSingleExternalSubscriptionWithSelection(ctx context.Context, client *ht
 	}
 
 	if len(nodesToUpdate) == 0 {
-		logger.Info("[外部订阅同步] 没有有效的节点可以同步")
-		return externalSyncStats{}, sub, nil, fmt.Errorf("no valid nodes to sync")
+		return externalSyncStats{}, sub, nil, noSyncableNodesError(originalProxies, len(proxies))
 	}
 
 	logger.Info("[外部订阅同步] 准备同步节点", "count", len(nodesToUpdate))
@@ -1110,7 +1181,7 @@ func (h *SyncSingleExternalSubscriptionHandler) ServeHTTP(w http.ResponseWriter,
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{
-			"error": fmt.Sprintf("同步失败: %v", err),
+			"error": fmt.Sprintf("%s 同步失败：%v", targetSub.Name, err),
 		})
 		return
 	}
@@ -1164,7 +1235,7 @@ func (h *SyncExternalSubscriptionsHandler) ServeHTTP(w http.ResponseWriter, r *h
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{
-			"error": fmt.Sprintf("同步失败: %v", err),
+			"error": fmt.Sprintf("同步失败：%v", err),
 		})
 		return
 	}
@@ -1175,11 +1246,16 @@ func (h *SyncExternalSubscriptionsHandler) ServeHTTP(w http.ResponseWriter, r *h
 		return
 	}
 	summary := fmt.Sprintf("更新 %d 个、新增 %d 个、删除 %d 个", result.UpdatedCount, result.CreatedCount, result.DeletedCount)
-	logger.Info("[Sync API] Successfully synced external subscriptions for user", "user", username, "summary", summary)
+	message := "外部订阅同步成功，" + summary
+	if len(result.Failures) > 0 {
+		message = "部分订阅同步失败：" + strings.Join(result.Failures, "；") + "。" + summary
+	}
+	logger.Info("[Sync API] 外部订阅同步结束", "user", username, "summary", summary, "failed_count", len(result.Failures))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]any{
-		"message":       "外部订阅同步成功，" + summary,
+		"message":       message,
+		"failures":      result.Failures,
 		"updated_count": result.UpdatedCount,
 		"created_count": result.CreatedCount,
 		"deleted_count": result.DeletedCount,

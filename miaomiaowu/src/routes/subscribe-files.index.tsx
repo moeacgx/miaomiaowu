@@ -866,7 +866,7 @@ function SubscribeFilesPage() {
       queryClient.invalidateQueries({ queryKey: ['external-subscriptions'] })
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
-		  if (!externalSyncSelection.present(data)) toast.success(data.message || '外部订阅同步成功')
+      externalSyncSelection.present(data)
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || '同步失败')
@@ -886,7 +886,7 @@ function SubscribeFilesPage() {
       queryClient.invalidateQueries({ queryKey: ['nodes'] })
       queryClient.invalidateQueries({ queryKey: ['all-nodes-with-tags'] })
       queryClient.invalidateQueries({ queryKey: ['traffic-summary'] })
-		  if (!externalSyncSelection.present(data)) toast.success(data.message || '订阅同步成功')
+      externalSyncSelection.present(data)
       setSyncingSingleId(null)
     },
     onError: (error: any) => {
