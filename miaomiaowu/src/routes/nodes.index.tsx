@@ -4082,25 +4082,15 @@ vless://uuid@example.com:443?type=ws&security=tls&path=/websocket#VLESS节点
                     <Button
                       variant='outline'
                       size='sm'
-                      onClick={() => {
-                        toast.promise(
-                          api.post('/api/admin/sync-external-subscriptions'),
-                          {
-                            loading: '正在同步外部订阅...',
-                            success: (response) => {
-                              queryClient.invalidateQueries({
-                                queryKey: ['nodes'],
-                              })
-                              return externalSyncSelection.present(
-                                response.data
-                              )
-                                ? '已有节点已更新，请选择新增节点'
-                                : response.data.message || '外部订阅同步成功'
-                            },
-                            error: (error) =>
-                              error.response?.data?.error || '同步失败',
-                          }
-                        )
+                      onClick={async () => {
+                        const id = toast.loading('正在同步外部订阅...')
+                        try {
+                          const response = await api.post('/api/admin/sync-external-subscriptions')
+                          queryClient.invalidateQueries({ queryKey: ['nodes'] })
+                          externalSyncSelection.present(response.data, id)
+                        } catch (error: any) {
+                          toast.error(error.response?.data?.error || '同步失败', { id })
+                        }
                       }}
                     >
                       同步外部订阅
