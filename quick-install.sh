@@ -3,7 +3,7 @@
 
 set -e
 
-VERSION="v0.10.18"
+VERSION="v0.10.19"
 GITHUB_REPO="moeacgx/miaomiaowu"
 VERSION_FILE=".version"
 PORT_FILE=".port"

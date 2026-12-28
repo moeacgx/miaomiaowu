@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 	"miaomiaowu/internal/auth"
-	"miaomiaowu/internal/storage"
 )
 
 type mcpEmpty struct{}
