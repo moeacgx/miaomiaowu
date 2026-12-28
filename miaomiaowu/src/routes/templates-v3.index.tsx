@@ -236,6 +236,11 @@ function TemplatesV3Page() {
     excludeFilter: config.exclude_filter || '',
     processMode: config.process_mode || '',
   }))
+  // 订阅管理里已移除的集合，仍可从旧模板保存的副本中选择。
+  const providerNames = [
+    ...collectionSources.map(source => source.name),
+    ...providerSnapshots.map(snapshot => snapshot.name),
+  ]
   const newGroupNameConflicts = conflictingNewProxyGroupNames(
     selectedProxyCollections,
     groupNameEdits,
@@ -680,8 +685,19 @@ function TemplatesV3Page() {
     }
   }
 
-  // Handle proxy group change
+  const addCollectionSnapshots = (names: string[]) => {
+    const added = snapshotsForSelectedCollections(names, providerSnapshots, collectionSources)
+    if (added.length > 0) {
+      setProviderSnapshots([...providerSnapshots, ...added])
+    }
+  }
+
   const handleProxyGroupChange = (index: number, group: ProxyGroupFormState) => {
+    // 仅为本次新选的集合保存副本，编辑其他字段时保留旧模板的引用方式。
+    const previous = proxyGroups[index].usedProviders ?? []
+    const added = (group.usedProviders ?? []).filter(name => !previous.includes(name))
+    if (added.length > 0) addCollectionSnapshots(added)
+
     const newGroups = [...proxyGroups]
     newGroups[index] = group
     setProxyGroups(newGroups)
@@ -718,30 +734,6 @@ function TemplatesV3Page() {
     const newGroups = [...proxyGroups]
     ;[newGroups[index], newGroups[index + 1]] = [newGroups[index + 1], newGroups[index]]
     setProxyGroups(newGroups)
-    setIsDirty(true)
-  }
-
-  // Handle add proxy group
-  const subscriptionName = (id: number) => externalSubs.find(sub => sub.id === id)?.name || (id ? `订阅 #${id}` : '未关联订阅')
-
-  const toggleProviderSnapshot = (config: { name: string; external_subscription_id: number; filter?: string; exclude_filter?: string; process_mode?: string }) => {
-    const exists = providerSnapshots.some(snapshot => snapshot.name === config.name)
-    if (exists) {
-      setProviderSnapshots(providerSnapshots.filter(snapshot => snapshot.name !== config.name))
-      setProxyGroups(proxyGroups.map(group => ({
-        ...group,
-        usedProviders: (group.usedProviders || []).filter(name => name !== config.name),
-        proxyOrder: group.proxyOrder.filter(name => name !== config.name),
-      })))
-    } else {
-      setProviderSnapshots([...providerSnapshots, {
-        name: config.name,
-        subscriptionId: config.external_subscription_id || 0,
-        filter: config.filter || '',
-        excludeFilter: config.exclude_filter || '',
-        processMode: config.process_mode || 'client',
-      }])
-    }
     setIsDirty(true)
   }
 
@@ -795,14 +787,7 @@ function TemplatesV3Page() {
       return
     }
 
-    const snapshotsToAdd = snapshotsForSelectedCollections(
-      selectedProxyCollections,
-      providerSnapshots,
-      collectionSources,
-    )
-    if (snapshotsToAdd.length > 0) {
-      setProviderSnapshots([...providerSnapshots, ...snapshotsToAdd])
-    }
+    addCollectionSnapshots(selectedProxyCollections)
 
     if (proxyGroups.length === 0) {
       const planned = planNewProxyGroupsFromCollections({
@@ -1036,43 +1021,13 @@ function TemplatesV3Page() {
                         />
                       </div>
 
-                      <div className="p-3 border rounded-lg bg-muted/30 space-y-2">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                          <Label className="font-medium">引用代理集合</Label>
-                          <span className="text-xs text-muted-foreground">从订阅管理多选，保存为模板副本</span>
-                        </div>
-                        {proxyProviderConfigs.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">订阅管理里还没有代理集合</p>
-                        ) : (
-                          <div className="flex flex-wrap gap-2">
-                            {proxyProviderConfigs.map(config => {
-                              const selected = providerSnapshots.some(snapshot => snapshot.name === config.name)
-                              return (
-                                <Badge
-                                  key={config.id}
-                                  variant={selected ? 'default' : 'outline'}
-                                  className="cursor-pointer"
-                                  onClick={() => toggleProviderSnapshot(config)}
-                                >
-                                  {config.name}
-                                  <span className="ml-1 opacity-70">{subscriptionName(config.external_subscription_id)}</span>
-                                </Badge>
-                              )
-                            })}
-                          </div>
-                        )}
-                        {providerSnapshots.length > 0 && (
-                          <p className="text-xs text-muted-foreground">已快照 {providerSnapshots.length} 个，可在各代理组的顺序里引用</p>
-                        )}
-                      </div>
-
                       {proxyGroups.map((group, index) => (
                         <ProxyGroupEditor
                           key={index}
                           group={group}
                           index={index}
                           allGroupNames={proxyGroups.map(g => g.name)}
-                          providerNames={providerSnapshots.map(snapshot => snapshot.name)}
+                          providerNames={providerNames}
                           onChange={handleProxyGroupChange}
                           onDelete={handleProxyGroupDelete}
                           onMoveUp={handleProxyGroupMoveUp}

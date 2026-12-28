@@ -70,7 +70,7 @@ export function ProxyGroupEditor({
   }
 
   const needsUrlTestOptions = ['url-test', 'fallback', 'load-balance'].includes(group.type)
-  // 集合下拉包含和别的组同名的快照。点哪一栏由选择器写入 usedProviders，不在这里推断。
+  // 同名的代理组和集合分别展示，由选择器记录引用类型。
   const providersForGroup = providerNamesForGroup(providerNames, group.name, allGroupNames.filter(name => name !== group.name))
 
   return (
@@ -146,7 +146,15 @@ export function ProxyGroupEditor({
               >
                 <Trash2 className="h-4 w-4" />
               </Button>
-              <ChevronDown className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                aria-label={`${isOpen ? '收起' : '展开'}${group.name}`}
+                aria-expanded={isOpen}
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+              </Button>
             </div>
           </div>
         </CollapsibleTrigger>
