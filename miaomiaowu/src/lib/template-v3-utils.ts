@@ -710,7 +710,7 @@ export function appendCollectionsToProxyGroup(group: ProxyGroupFormState, collec
   return { ...group, proxyOrder, usedProviders }
 }
 
-// 集合下拉列出当前全部已快照的名字，包含和别的代理组同名的。不在这份名单里的名字不会出现。
+// 合并订阅管理和模板副本中的同名集合，保留首次出现的顺序。
 // groupName / otherGroupNames 不再用来把同名集合滤掉；引用类型单独记在 usedProviders。
 export function providerNamesForGroup(
   providerNames: readonly string[],
@@ -719,12 +719,7 @@ export function providerNamesForGroup(
 ): string[] {
   void groupName
   void otherGroupNames
-  const names: string[] = []
-  for (const name of providerNames) {
-    if (!name || names.includes(name)) continue
-    names.push(name)
-  }
-  return names
+  return [...new Set(providerNames.filter(Boolean))]
 }
 
 export type ProxyReferenceColumn = 'group' | 'provider'

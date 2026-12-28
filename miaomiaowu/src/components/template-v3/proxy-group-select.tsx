@@ -257,9 +257,9 @@ export function ProxyGroupSelect({
           </PopoverTrigger>
           <PopoverContent className="w-[300px] p-0">
             <Command>
-              <CommandInput placeholder="搜索代理组..." />
+              <CommandInput placeholder={availableProviders.length ? '搜索代理组或代理集合' : '搜索代理组'} />
               <CommandList>
-                <CommandEmpty>没有找到代理组</CommandEmpty>
+                <CommandEmpty>没有找到匹配项</CommandEmpty>
                 <CommandGroup heading={availableProviders.length > 0 ? '代理组' : undefined}>
                   {availableGroups.map(groupName => (
                     <CommandItem key={groupName} value={`group:${groupName}`} onSelect={() => handleSelect(groupName, 'group')}>
