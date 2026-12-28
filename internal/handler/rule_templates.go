@@ -221,7 +221,8 @@ func (h *RuleTemplatesHandler) handleUpdateTemplate(w http.ResponseWriter, r *ht
 		}
 	}
 
-	// Write content to file
+	templateWriteMu.Lock()
+	defer templateWriteMu.Unlock()
 	if err := os.WriteFile(templatePath, []byte(payload.Content), 0644); err != nil {
 		http.Error(w, "Failed to save template", http.StatusInternalServerError)
 		return
@@ -260,7 +261,8 @@ func (h *RuleTemplatesHandler) handleDeleteTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// Delete the file
+	templateWriteMu.Lock()
+	defer templateWriteMu.Unlock()
 	if err := os.Remove(templatePath); err != nil {
 		http.Error(w, "Failed to delete template", http.StatusInternalServerError)
 		return
@@ -351,7 +353,8 @@ func (h *RuleTemplatesHandler) handleRenameTemplate(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// Rename the file
+	templateWriteMu.Lock()
+	defer templateWriteMu.Unlock()
 	if err := os.Rename(oldPath, newPath); err != nil {
 		http.Error(w, "Failed to rename template", http.StatusInternalServerError)
 		return

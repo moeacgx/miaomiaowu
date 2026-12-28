@@ -100,6 +100,8 @@ func (h *RuleTemplatesHandler) handleUpdateFromSource(w http.ResponseWriter, r *
 		writeError(w, http.StatusBadGateway, fmt.Errorf("链接返回的内容是空的"))
 		return
 	}
+	templateWriteMu.Lock()
+	defer templateWriteMu.Unlock()
 	old, _ := os.ReadFile(templatePath)
 	changed := string(old) != content
 	if changed {

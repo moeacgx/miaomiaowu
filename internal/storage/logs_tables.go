@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -121,6 +122,16 @@ func (r *TrafficRepository) ListOperationLogs(ctx context.Context, limit, offset
 		limit = 200
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, at, actor, method, path, status, ip FROM operation_logs ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`, limit, offset)
+	return scanOperationLogs(rows, err)
+}
+
+func (r *TrafficRepository) ListMCPCalls(ctx context.Context, owner string) ([]OperationLog, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, at, actor, method, path, status, ip FROM operation_logs
+		WHERE method = 'MCP' AND actor = ? ORDER BY at DESC, id DESC LIMIT 100`, owner)
+	return scanOperationLogs(rows, err)
+}
+
+func scanOperationLogs(rows *sql.Rows, err error) ([]OperationLog, error) {
 	if err != nil {
 		return nil, err
 	}
