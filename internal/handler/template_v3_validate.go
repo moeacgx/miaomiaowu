@@ -71,16 +71,22 @@ func (h *TemplateV3Handler) handleValidateTemplate(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// Get the current user's nodes and proxy provider configs
-	username := auth.UsernameFromContext(r.Context())
-	nodes, err := h.repo.ListNodes(r.Context(), username)
+	result, err := h.validateClashTemplate(r.Context(), auth.UsernameFromContext(r.Context()), req.TemplateContent)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "获取节点列表失败")
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	respondJSON(w, http.StatusOK, result)
+}
+
+func (h *TemplateV3Handler) validateClashTemplate(ctx context.Context, username, content string) (*validateTemplateResponse, error) {
+	nodes, err := h.repo.ListNodes(ctx, username)
+	if err != nil {
+		return nil, fmt.Errorf("获取节点列表失败")
 	}
 
 	// 按用户配置的节点顺序排序
-	if settings, err := h.repo.GetUserSettings(r.Context(), username); err == nil && len(settings.NodeOrder) > 0 {
+	if settings, err := h.repo.GetUserSettings(ctx, username); err == nil && len(settings.NodeOrder) > 0 {
 		sortNodesByNodeOrder(nodes, settings.NodeOrder)
 	}
 
@@ -109,7 +115,7 @@ func (h *TemplateV3Handler) handleValidateTemplate(w http.ResponseWriter, r *htt
 	}
 
 	// Get proxy provider configs for template processing
-	providerConfigsSlice, err := h.repo.ListProxyProviderConfigs(r.Context(), username)
+	providerConfigsSlice, err := h.repo.ListProxyProviderConfigs(ctx, username)
 	if err != nil {
 		// Not critical, continue without providers
 		providerConfigsSlice = nil
@@ -141,14 +147,11 @@ func (h *TemplateV3Handler) handleValidateTemplate(w http.ResponseWriter, r *htt
 	}
 
 	// Generate the full subscription config using the same path as actual subscription generation
-	result, err := h.generateAndValidateClashConfig(r.Context(), username, req.TemplateContent, proxies, nodes, providers, providerConfigs)
+	result, err := h.generateAndValidateClashConfig(ctx, username, content, proxies, nodes, providers, providerConfigs)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "生成订阅配置失败: "+err.Error())
-		return
+		return nil, fmt.Errorf("生成订阅配置失败: %w", err)
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
+	return result, nil
 }
 
 // generateAndValidateClashConfig generates a full Clash config and validates proxy groups

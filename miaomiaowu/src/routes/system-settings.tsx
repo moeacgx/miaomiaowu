@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { MCPPanel } from '@/components/mcp/panel'
 import {
   Tooltip,
   TooltipContent,
@@ -52,6 +53,7 @@ const SETTINGS_TABS = [
   { value: 'sub', label: '订阅同步' },
   { value: 'features', label: '功能' },
   { value: 'security', label: '安全' },
+  { value: 'mcp', label: 'API 与 MCP' },
   { value: 'advanced', label: '高级' },
   { value: 'probe', label: '节点探测' },
   { value: 'appearance', label: '外观' },
@@ -444,6 +446,9 @@ function SystemSettingsPage() {
             ))}
           </TabsList>
 
+          <TabsContent value='mcp'>
+            <MCPPanel />
+          </TabsContent>
           <TabsContent value='sub' className='space-y-6'>
           {/* 外部订阅同步设置 */}
           <Card>

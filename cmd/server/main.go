@@ -174,6 +174,10 @@ func main() {
 	mux.Handle("/api/login/passkey/finish", passkeyLoginHandler)
 
 	// Admin-only endpoints
+	agentMCP := handler.NewAgentMCP(repo)
+	mux.Handle("/mcp", agentMCP)
+	mux.Handle("/api/admin/mcp/", auth.RequireAdmin(tokenStore, userRepo, http.HandlerFunc(agentMCP.Admin)))
+
 	mux.Handle("/api/admin/credentials", auth.RequireAdmin(tokenStore, userRepo, handler.NewCredentialsHandler(authManager, tokenStore)))
 	mux.Handle("/api/admin/users", auth.RequireAdmin(tokenStore, userRepo, handler.NewUserListHandler(repo)))
 	mux.Handle("/api/admin/users/create", auth.RequireAdmin(tokenStore, userRepo, handler.NewUserCreateHandler(repo)))
