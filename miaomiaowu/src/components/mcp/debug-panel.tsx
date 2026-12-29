@@ -12,12 +12,20 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { requestID, run, showError, type KeyInfo } from './client'
+import {
+  refreshSubscription,
+  requestID,
+  run,
+  showError,
+  type KeyInfo,
+} from './client'
+import { SubscriptionOverridePanel } from './subscription-override'
 
 const kinds = {
   template: 'Clash 模板',
   rule: '自定义规则',
   collection: '代理集合',
+  subscription_override: '订阅覆写',
 }
 type Kind = keyof typeof kinds
 type Item = { name: string; type: string; target: string }
@@ -102,7 +110,7 @@ function DocumentEditor({
   target,
 }: {
   current: KeyInfo
-  kind: Kind
+  kind: Exclude<Kind, 'subscription_override'>
   target: string
 }) {
   const prefix = `mmw_${kind}_`
@@ -164,12 +172,8 @@ function DocumentEditor({
   async function refresh(id: number) {
     setBusy(true)
     try {
-      await run(current.id, 'mmw_subscription_refresh', {
-        id,
-        request_id: request + '-' + id,
-      })
+      await refreshSubscription(current.id, id, request)
       setRefreshed((ids) => [...ids, id])
-      toast.success('已重新生成订阅，请在客户端更新')
     } catch (error) {
       showError(error)
     } finally {
@@ -296,7 +300,20 @@ export function DebugPanel({ current }: { current: KeyInfo }) {
     queryKey: ['mcp-items', current.id, kind],
     gcTime: 0,
     retry: false,
-    queryFn: () => run<Item[]>(current.id, `mmw_${kind}_list`),
+    queryFn: async () => {
+      if (kind !== 'subscription_override') {
+        return run<Item[]>(current.id, `mmw_${kind}_list`)
+      }
+      const subscriptions = await run<Subscription[]>(
+        current.id,
+        'mmw_subscription_list'
+      )
+      return subscriptions.map(({ id, name, template }) => ({
+        target: String(id),
+        name: `#${id} ${name}`,
+        type: template,
+      }))
+    },
   })
   return (
     <Card className='min-w-0'>
@@ -352,14 +369,21 @@ export function DebugPanel({ current }: { current: KeyInfo }) {
             </SelectContent>
           </Select>
         </div>
-        {target && (
-          <DocumentEditor
-            key={kind + target}
-            current={current}
-            kind={kind}
-            target={target}
-          />
-        )}
+        {target &&
+          (kind === 'subscription_override' ? (
+            <SubscriptionOverridePanel
+              key={target}
+              current={current}
+              id={Number(target)}
+            />
+          ) : (
+            <DocumentEditor
+              key={kind + target}
+              current={current}
+              kind={kind}
+              target={target}
+            />
+          ))}
       </CardContent>
     </Card>
   )

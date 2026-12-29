@@ -33,3 +33,20 @@ func (r *TrafficRepository) UpdateRuleContent(ctx context.Context, old CustomRul
 	}
 	return nil
 }
+
+// 仅更新目标订阅的覆写设置。读取后若管理页修改了同一组字段，条件更新会返回未命中。
+func (r *TrafficRepository) UpdateSubscriptionOverrides(ctx context.Context, old, next SubscribeFile) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE subscribe_files
+        SET auto_sync_custom_rules=?, selected_custom_rule_ids=?, selected_override_script_ids=?, updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND name=? AND template_filename=? AND auto_sync_custom_rules=?
+        AND COALESCE(json_extract(NULLIF(selected_custom_rule_ids,''), '$'), '[]')=?
+        AND COALESCE(json_extract(NULLIF(selected_override_script_ids,''), '$'), '[]')=?`,
+		next.AutoSyncCustomRules, serializeInt64Slice(next.SelectedCustomRuleIDs), serializeInt64Slice(next.SelectedOverrideScriptIDs),
+		old.ID, old.Name, old.TemplateFilename, old.AutoSyncCustomRules,
+		serializeInt64Slice(old.SelectedCustomRuleIDs), serializeInt64Slice(old.SelectedOverrideScriptIDs))
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}
