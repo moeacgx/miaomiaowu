@@ -80,6 +80,13 @@ func (h *AgentMCP) register(s *mcp.Server) {
 	}
 	addAgentTool(h, s, "mmw_route_trace", "按模板顺序静态分析域名分流。规则集、IP 和运行时条件可能使结果不确定。", "read", h.trace)
 	addAgentTool(h, s, "mmw_subscription_list", "列出绑定模板的订阅及其编号。", "read", func(ctx context.Context, _ mcpEmpty) (any, error) { return h.linked(ctx, "", "", 0) })
+	addAgentTool(h, s, "mmw_subscription_override_get", "读取指定订阅的覆写开关、所选规则和脚本编号及版本。脚本编号包含全部已选类型，下发时只筛选获取后脚本。开关开启时，空列表表示该类全部已启用项。", "read", h.getSubscriptionOverride)
+	addAgentTool(h, s, "mmw_subscription_override_preview", "预览关闭一条订阅的自动覆写并清空规则和脚本选择，返回保存所需的 preview。", "read", func(ctx context.Context, in mcpOverrideEdit) (any, error) {
+		return h.editSubscriptionOverride(ctx, in, "", false)
+	})
+	addAgentTool(h, s, "mmw_subscription_override_save", "按预览关闭指定订阅的覆写并清空两类选择。保留共享规则和脚本，按需另行调用 mmw_subscription_refresh。", "subscription_override", func(ctx context.Context, in mcpOverrideSave) (any, error) {
+		return h.editSubscriptionOverride(ctx, in.mcpOverrideEdit, in.Preview, true)
+	})
 	addAgentTool(h, s, "mmw_subscription_refresh", "从绑定模板重新生成指定订阅。只刷新一个订阅。", "refresh", h.refresh)
 }
 

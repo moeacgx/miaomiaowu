@@ -23,7 +23,7 @@ import (
 
 const mcpKeyStore = "mcp.keys.v1"
 
-var mcpScopes = []string{"read", "template", "rule", "collection", "refresh"}
+var mcpScopes = []string{"read", "template", "rule", "collection", "subscription_override", "refresh"}
 
 type keyInfo struct {
 	ID      string    `json:"id"`

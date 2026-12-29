@@ -8,6 +8,7 @@ export const scopeLabels = {
   template: '修改模板',
   rule: '修改自定义规则',
   collection: '修改代理集合',
+  subscription_override: '修改订阅覆写',
   refresh: '刷新关联订阅',
 }
 export type Scope = keyof typeof scopeLabels
@@ -35,6 +36,17 @@ export function showError(error: unknown) {
 export async function run<T>(id: string, tool: string, args: object = {}) {
   const result = await api.post<T>(`${path}/run`, { id, tool, args })
   return result.data
+}
+export async function refreshSubscription(
+  keyId: string,
+  id: number,
+  request: string
+) {
+  await run(keyId, 'mmw_subscription_refresh', {
+    id,
+    request_id: request + '-' + id,
+  })
+  toast.success('已重新生成订阅，请在客户端更新')
 }
 export async function copy(value: string) {
   try {
